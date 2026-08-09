@@ -17,3 +17,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+
+  security-scan:
+    uses: ./.github/workflows/security-scan.yml
+    permissions:
+      contents: read
+      packages: read
