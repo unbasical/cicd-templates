@@ -7,7 +7,7 @@ name: go-release
 #       tags: ["v*"]
 #   jobs:
 #     release:
-#       uses: containerpope/cicd-templates/.github/workflows/go-release.yml@v1
+#       uses: unbasical/cicd-templates/.github/workflows/go-release.yml@v1
 #       with:
 #         install-cosign: true
 #       permissions:

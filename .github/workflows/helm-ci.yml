@@ -7,7 +7,7 @@ name: helm-ci
 # Caller example:
 #   jobs:
 #     helm:
-#       uses: containerpope/cicd-templates/.github/workflows/helm-ci.yml@v1
+#       uses: unbasical/cicd-templates/.github/workflows/helm-ci.yml@v1
 #       with:
 #         chart-dir: deploy/helm/my-chart
 #         values-files: |

@@ -13,7 +13,7 @@ name: helm-publish
 #       paths: [deploy/helm/my-chart/Chart.yaml]
 #   jobs:
 #     publish:
-#       uses: containerpope/cicd-templates/.github/workflows/helm-publish.yml@v1
+#       uses: unbasical/cicd-templates/.github/workflows/helm-publish.yml@v1
 #       with:
 #         chart-dir: deploy/helm/my-chart
 #       permissions:

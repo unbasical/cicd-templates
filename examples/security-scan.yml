@@ -15,7 +15,7 @@ permissions: {}
 
 jobs:
   scan:
-    uses: containerpope/cicd-templates/.github/workflows/security-scan.yml@v1
+    uses: unbasical/cicd-templates/.github/workflows/security-scan.yml@v1
     # Repos with license exceptions commit a grant config and add:
     # with:
     #   grant-config: .github/grant.yaml

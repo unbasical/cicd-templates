@@ -30,7 +30,7 @@ Callers reference them as:
 ```yaml
 jobs:
   ci:
-    uses: containerpope/cicd-templates/.github/workflows/node-ci.yml@v1
+    uses: unbasical/cicd-templates/.github/workflows/node-ci.yml@v1
     with: ...
     permissions:
       contents: read

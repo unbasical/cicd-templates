@@ -11,7 +11,7 @@ permissions: {}
 
 jobs:
   zizmor:
-    uses: containerpope/cicd-templates/.github/workflows/zizmor.yml@v1
+    uses: unbasical/cicd-templates/.github/workflows/zizmor.yml@v1
     permissions:
       contents: read
       actions: read

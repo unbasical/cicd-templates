@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: containerpope/cicd-templates/.github/workflows/go-ci.yml@v1
+    uses: unbasical/cicd-templates/.github/workflows/go-ci.yml@v1
     with:
       golangci-lint-version: v2.11.3
       lint-args: --config=.golangci.yml --timeout=5m
@@ -31,7 +31,7 @@ jobs:
   image:
     needs: ci
     if: github.event_name != 'pull_request'
-    uses: containerpope/cicd-templates/.github/workflows/docker-publish.yml@v1
+    uses: unbasical/cicd-templates/.github/workflows/docker-publish.yml@v1
     permissions:
       contents: read
       packages: write
@@ -39,7 +39,7 @@ jobs:
   # Scan the pushed image (SBOM + grype CVEs + grant licenses).
   scan:
     needs: image
-    uses: containerpope/cicd-templates/.github/workflows/security-scan.yml@v1
+    uses: unbasical/cicd-templates/.github/workflows/security-scan.yml@v1
     with:
       image: ${{ needs.image.outputs.image }}@${{ needs.image.outputs.digest }}
     permissions:

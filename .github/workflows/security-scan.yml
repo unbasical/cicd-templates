@@ -13,7 +13,7 @@ name: security-scan
 # Caller example (source scan):
 #   jobs:
 #     scan:
-#       uses: containerpope/cicd-templates/.github/workflows/security-scan.yml@v1
+#       uses: unbasical/cicd-templates/.github/workflows/security-scan.yml@v1
 #       permissions:
 #         contents: read
 #         packages: read
@@ -21,12 +21,12 @@ name: security-scan
 # Caller example (image scan after publish):
 #   jobs:
 #     image:
-#       uses: containerpope/cicd-templates/.github/workflows/docker-publish.yml@v1
+#       uses: unbasical/cicd-templates/.github/workflows/docker-publish.yml@v1
 #       ...
 #     scan:
 #       needs: image
 #       if: github.event_name != 'pull_request'
-#       uses: containerpope/cicd-templates/.github/workflows/security-scan.yml@v1
+#       uses: unbasical/cicd-templates/.github/workflows/security-scan.yml@v1
 #       with:
 #         image: ${{ needs.image.outputs.image }}@${{ needs.image.outputs.digest }}
 #       permissions:

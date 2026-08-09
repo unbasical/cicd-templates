@@ -15,7 +15,7 @@ permissions: {}
 
 jobs:
   lint:
-    uses: containerpope/cicd-templates/.github/workflows/helm-ci.yml@v1
+    uses: unbasical/cicd-templates/.github/workflows/helm-ci.yml@v1
     with:
       chart-dir: deploy/helm/my-chart
     permissions:
@@ -24,7 +24,7 @@ jobs:
   publish:
     needs: lint
     if: github.event_name != 'pull_request'
-    uses: containerpope/cicd-templates/.github/workflows/helm-publish.yml@v1
+    uses: unbasical/cicd-templates/.github/workflows/helm-publish.yml@v1
     with:
       chart-dir: deploy/helm/my-chart
     permissions:

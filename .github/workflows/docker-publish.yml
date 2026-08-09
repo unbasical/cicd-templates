@@ -12,7 +12,7 @@ name: docker-publish
 #           include:
 #             - { name: server, dockerfile: Dockerfile }
 #             - { name: web, dockerfile: Dockerfile.web }
-#       uses: containerpope/cicd-templates/.github/workflows/docker-publish.yml@v1
+#       uses: unbasical/cicd-templates/.github/workflows/docker-publish.yml@v1
 #       with:
 #         image-suffix: -${{ matrix.name }}
 #         dockerfile: ${{ matrix.dockerfile }}
