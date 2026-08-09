@@ -22,6 +22,7 @@ Every template is [zizmor](https://docs.zizmor.sh)-clean by construction:
 | [`docker-publish.yml`](.github/workflows/docker-publish.yml) | buildx → GHCR; multi-arch, GHA cache, full tag ladder, build-only on PRs |
 | [`helm-ci.yml`](.github/workflows/helm-ci.yml) | `helm lint` + template render passes |
 | [`helm-publish.yml`](.github/workflows/helm-publish.yml) | Version-guarded chart publish to `oci://ghcr.io/<owner>/charts` + GitHub release |
+| [`security-scan.yml`](.github/workflows/security-scan.yml) | syft SBOM → grype CVE scan → grant license check; source tree or image |
 | [`zizmor.yml`](.github/workflows/zizmor.yml) | Workflow security audit — add to every repo |
 
 Callers reference them as:
@@ -37,6 +38,16 @@ jobs:
 
 Each template documents its inputs in the file header; [`examples/`](examples/)
 has complete caller workflows per repo shape.
+
+## Security scanning defaults
+
+`security-scan.yml` fails on **fixable** vulnerabilities ≥ high (grype)
+and on any dependency license outside a permissive allow-list — MIT, BSD,
+Apache, ISC, MPL, … (grant; everything else, including GPL/AGPL, is
+denied). Repos needing an exception commit a
+[grant config](https://github.com/anchore/grant#configuration) and pass it
+via `grant-config`. grant itself is installed as a checksum-pinned release
+binary; bump `grant-version` and `grant-checksum` together.
 
 ## Maintenance
 

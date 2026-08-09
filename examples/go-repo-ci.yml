@@ -35,3 +35,13 @@ jobs:
     permissions:
       contents: read
       packages: write
+
+  # Scan the pushed image (SBOM + grype CVEs + grant licenses).
+  scan:
+    needs: image
+    uses: containerpope/cicd-templates/.github/workflows/security-scan.yml@v1
+    with:
+      image: ${{ needs.image.outputs.image }}@${{ needs.image.outputs.digest }}
+    permissions:
+      contents: read
+      packages: read

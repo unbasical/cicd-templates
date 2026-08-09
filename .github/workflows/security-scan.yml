@@ -1,0 +1,179 @@
+name: security-scan
+
+# Reusable supply-chain scan: syft SBOM → grype (vulnerabilities) → grant
+# (license policy). Scans the source tree by default; pass `image` to scan
+# a pushed container image instead — chain it after docker-publish via its
+# outputs. The SBOM is uploaded as a build artifact.
+#
+# grype fails on fixable vulnerabilities at or above severity-cutoff.
+# grant denies everything outside a permissive-license allow-list; repos
+# with exceptions commit their own grant config and pass `grant-config`
+# (schema: https://github.com/anchore/grant#configuration).
+#
+# Caller example (source scan):
+#   jobs:
+#     scan:
+#       uses: containerpope/cicd-templates/.github/workflows/security-scan.yml@v1
+#       permissions:
+#         contents: read
+#         packages: read
+#
+# Caller example (image scan after publish):
+#   jobs:
+#     image:
+#       uses: containerpope/cicd-templates/.github/workflows/docker-publish.yml@v1
+#       ...
+#     scan:
+#       needs: image
+#       if: github.event_name != 'pull_request'
+#       uses: containerpope/cicd-templates/.github/workflows/security-scan.yml@v1
+#       with:
+#         image: ${{ needs.image.outputs.image }}@${{ needs.image.outputs.digest }}
+#       permissions:
+#         contents: read
+#         packages: read
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: >-
+          Image reference to scan (name@digest or name:tag). Empty scans
+          the source tree at `path` instead.
+        type: string
+        default: ""
+      path:
+        description: Source path to scan when `image` is empty.
+        type: string
+        default: "."
+      severity-cutoff:
+        description: >-
+          grype fails at or above this severity: negligible, low, medium,
+          high, critical.
+        type: string
+        default: high
+      only-fixed:
+        description: Only fail on vulnerabilities that have a fix available.
+        type: boolean
+        default: true
+      fail-on-vulns:
+        description: Fail the job on grype findings (false = report only).
+        type: boolean
+        default: true
+      license-check:
+        description: Run the grant license check.
+        type: boolean
+        default: true
+      grant-config:
+        description: >-
+          Path to a repo-local grant config. Empty uses the built-in
+          permissive-license allow-list.
+        type: string
+        default: ""
+      grant-version:
+        description: grant version (update grant-checksum together with it).
+        type: string
+        default: "0.6.8"
+      grant-checksum:
+        description: SHA-256 of grant_<version>_linux_amd64.tar.gz.
+        type: string
+        default: "6500f8bbf0f20fb993de8084686e199f0ba1eb494769ff75454286d5ef63f919"
+      runs-on:
+        description: Runner label.
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Job timeout.
+        type: number
+        default: 15
+
+permissions: {}
+
+jobs:
+  scan:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      packages: read # pull the image to scan from GHCR
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        if: inputs.image != ''
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate SBOM (syft)
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          image: ${{ inputs.image }}
+          path: ${{ inputs.image == '' && inputs.path || '' }}
+          format: spdx-json
+          output-file: ${{ runner.temp }}/sbom.spdx.json
+
+      - name: Scan for vulnerabilities (grype)
+        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7.4.0
+        with:
+          sbom: ${{ runner.temp }}/sbom.spdx.json
+          severity-cutoff: ${{ inputs.severity-cutoff }}
+          only-fixed: ${{ inputs.only-fixed }}
+          fail-build: ${{ inputs.fail-on-vulns }}
+          output-format: table
+
+      - name: Install grant
+        if: inputs.license-check
+        env:
+          GRANT_VERSION: ${{ inputs.grant-version }}
+          GRANT_CHECKSUM: ${{ inputs.grant-checksum }}
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/grant.tar.gz" \
+            "https://github.com/anchore/grant/releases/download/v${GRANT_VERSION}/grant_${GRANT_VERSION}_linux_amd64.tar.gz"
+          echo "$GRANT_CHECKSUM  $RUNNER_TEMP/grant.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/grant.tar.gz" -C "$RUNNER_TEMP/bin" grant
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Check licenses (grant)
+        if: inputs.license-check
+        env:
+          GRANT_CONFIG: ${{ inputs.grant-config }}
+        run: |
+          config="$GRANT_CONFIG"
+          if [ -z "$config" ]; then
+            config="$RUNNER_TEMP/grant-default.yaml"
+            cat > "$config" <<'EOF'
+          require-license: false
+          require-known-license: false
+
+          # Permissive licenses only; everything else (GPL/AGPL/unknown)
+          # is denied. Repos needing an exception commit their own config
+          # and pass it via the grant-config input.
+          allow:
+            - 0BSD
+            - Apache.*
+            - Artistic-2.0
+            - BlueOak.*
+            - BSD.*
+            - BSL-1.0
+            - CC-BY-3.0
+            - CC-BY-4.0
+            - CC0.*
+            - ISC
+            - MIT.*
+            - MPL.*
+            - OFL-1.1
+            - PSF-2.0
+            - Python-2.0
+            - Unicode.*
+            - Unlicense
+            - WTFPL
+            - Zlib
+          EOF
+          fi
+          grant check "$RUNNER_TEMP/sbom.spdx.json" -c "$config"

@@ -1,0 +1,24 @@
+# Example caller: source-tree supply-chain scan — syft SBOM + grype
+# (fixable CVEs ≥ high) + grant (license allow-list). The weekly cron
+# catches newly published CVEs in unchanged dependencies.
+# Drop in as .github/workflows/security-scan.yml.
+name: security-scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions: {}
+
+jobs:
+  scan:
+    uses: containerpope/cicd-templates/.github/workflows/security-scan.yml@v1
+    # Repos with license exceptions commit a grant config and add:
+    # with:
+    #   grant-config: .github/grant.yaml
+    permissions:
+      contents: read
+      packages: read
