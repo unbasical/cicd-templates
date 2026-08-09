@@ -1,0 +1,115 @@
+name: go-ci
+
+# Reusable Go CI: golangci-lint, test, build as parallel jobs.
+# Go version resolves from go.mod by default.
+#
+# Caller example:
+#   jobs:
+#     ci:
+#       uses: containerpope/cicd-templates/.github/workflows/go-ci.yml@v1
+#       with:
+#         test-command: make test-coverage
+
+on:
+  workflow_call:
+    inputs:
+      go-version-file:
+        description: File to resolve the Go version from.
+        type: string
+        default: go.mod
+      lint:
+        description: Run golangci-lint.
+        type: boolean
+        default: true
+      golangci-lint-version:
+        description: golangci-lint version (e.g. "v2.1.0" or "latest").
+        type: string
+        default: latest
+      lint-args:
+        description: Extra args passed to golangci-lint.
+        type: string
+        default: --timeout=5m
+      test-command:
+        description: Test command. Empty skips.
+        type: string
+        default: go test -race ./...
+      build-command:
+        description: Build command. Empty skips.
+        type: string
+        default: go build ./...
+      fetch-depth:
+        description: Checkout depth (0 for full history, e.g. SonarQube).
+        type: number
+        default: 1
+      runs-on:
+        description: Runner label.
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Per-job timeout.
+        type: number
+        default: 15
+
+permissions: {}
+
+jobs:
+  lint:
+    if: inputs.lint
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: ${{ inputs.golangci-lint-version }}
+          args: ${{ inputs.lint-args }}
+
+  test:
+    if: inputs.test-command != ''
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ inputs.fetch-depth }}
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+
+      - name: Test
+        env:
+          COMMAND: ${{ inputs.test-command }}
+        run: eval "$COMMAND"
+
+  build:
+    if: inputs.build-command != ''
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+
+      - name: Build
+        env:
+          COMMAND: ${{ inputs.build-command }}
+        run: eval "$COMMAND"

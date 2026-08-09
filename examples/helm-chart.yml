@@ -1,0 +1,32 @@
+# Example caller: Helm chart lint on PRs + version-guarded publish on main
+# (drop in as .github/workflows/helm.yml). Releasing a chart = bump
+# `version` in Chart.yaml and merge to main.
+name: helm
+
+on:
+  push:
+    branches: [main]
+    paths: [deploy/helm/**]
+  pull_request:
+    paths: [deploy/helm/**]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  lint:
+    uses: containerpope/cicd-templates/.github/workflows/helm-ci.yml@v1
+    with:
+      chart-dir: deploy/helm/my-chart
+    permissions:
+      contents: read
+
+  publish:
+    needs: lint
+    if: github.event_name != 'pull_request'
+    uses: containerpope/cicd-templates/.github/workflows/helm-publish.yml@v1
+    with:
+      chart-dir: deploy/helm/my-chart
+    permissions:
+      contents: write
+      packages: write

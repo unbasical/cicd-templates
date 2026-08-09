@@ -1,0 +1,56 @@
+name: zizmor
+
+# Reusable static security audit of a repo's GitHub Actions workflows
+# (https://docs.zizmor.sh): unpinned actions, credential persistence,
+# template injection, excessive permissions, … Fails on findings; inline
+# annotations instead of SARIF because private repos here have no GHAS.
+#
+# Caller example:
+#   on:
+#     pull_request:
+#     push:
+#       branches: [main]
+#   permissions: {}
+#   jobs:
+#     zizmor:
+#       uses: containerpope/cicd-templates/.github/workflows/zizmor.yml@v1
+#       permissions:
+#         contents: read
+#         actions: read
+
+on:
+  workflow_call:
+    inputs:
+      inputs-path:
+        description: Path(s) zizmor audits.
+        type: string
+        default: .github/
+      advanced-security:
+        description: Upload SARIF via GitHub Advanced Security.
+        type: boolean
+        default: false
+      persona:
+        description: 'Audit persona: regular, pedantic, or auditor.'
+        type: string
+        default: regular
+
+permissions: {}
+
+jobs:
+  zizmor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: zizmorcore/zizmor-action@3dc1ecc9bcb9e94e9b2c709687979e1298497054 # v0.6.2
+        with:
+          advanced-security: ${{ inputs.advanced-security }}
+          annotations: true
+          inputs: ${{ inputs.inputs-path }}
+          persona: ${{ inputs.persona }}

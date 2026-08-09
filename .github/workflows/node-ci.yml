@@ -1,0 +1,133 @@
+name: node-ci
+
+# Reusable Node.js CI: install → (setup) → check → build → typecheck → test.
+# Supports pnpm (default) and npm. Command inputs left empty skip that step.
+#
+# Caller example:
+#   jobs:
+#     ci:
+#       uses: containerpope/cicd-templates/.github/workflows/node-ci.yml@v1
+#       with:
+#         node-version: "24"
+#         build-command: pnpm --filter web run build
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: >-
+          Node.js version (e.g. "22"). Empty reads engines.node/volta from
+          package.json instead.
+        type: string
+        default: ""
+      package-manager:
+        description: '"pnpm" or "npm"'
+        type: string
+        default: pnpm
+      pnpm-version:
+        description: >-
+          pnpm version. Empty resolves from the "packageManager" field in
+          package.json.
+        type: string
+        default: ""
+      install-command:
+        description: >-
+          Override the install command. Empty picks "pnpm install
+          --frozen-lockfile" or "npm ci" based on package-manager.
+        type: string
+        default: ""
+      setup-command:
+        description: Optional command run right after install (e.g. codegen).
+        type: string
+        default: ""
+      check-command:
+        description: Lint/format gate. Empty skips.
+        type: string
+        default: pnpm exec vp check
+      build-command:
+        description: Build command. Empty skips.
+        type: string
+        default: ""
+      typecheck-command:
+        description: Typecheck command (if not part of check). Empty skips.
+        type: string
+        default: ""
+      test-command:
+        description: Test command. Empty skips.
+        type: string
+        default: pnpm exec vp test
+      runs-on:
+        description: Runner label.
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Job timeout.
+        type: number
+        default: 15
+
+permissions: {}
+
+jobs:
+  ci:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - if: inputs.package-manager == 'pnpm'
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          version: ${{ inputs.pnpm-version }}
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          node-version-file: ${{ inputs.node-version == '' && 'package.json' || '' }}
+          cache: ${{ inputs.package-manager }}
+
+      - name: Install dependencies
+        env:
+          INSTALL_COMMAND: ${{ inputs.install-command }}
+          PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        run: |
+          if [ -n "$INSTALL_COMMAND" ]; then
+            eval "$INSTALL_COMMAND"
+          elif [ "$PACKAGE_MANAGER" = "pnpm" ]; then
+            pnpm install --frozen-lockfile
+          else
+            npm ci
+          fi
+
+      - name: Setup
+        if: inputs.setup-command != ''
+        env:
+          COMMAND: ${{ inputs.setup-command }}
+        run: eval "$COMMAND"
+
+      - name: Check
+        if: inputs.check-command != ''
+        env:
+          COMMAND: ${{ inputs.check-command }}
+        run: eval "$COMMAND"
+
+      - name: Build
+        if: inputs.build-command != ''
+        env:
+          COMMAND: ${{ inputs.build-command }}
+        run: eval "$COMMAND"
+
+      - name: Typecheck
+        if: inputs.typecheck-command != ''
+        env:
+          COMMAND: ${{ inputs.typecheck-command }}
+        run: eval "$COMMAND"
+
+      - name: Test
+        if: inputs.test-command != ''
+        env:
+          COMMAND: ${{ inputs.test-command }}
+        run: eval "$COMMAND"

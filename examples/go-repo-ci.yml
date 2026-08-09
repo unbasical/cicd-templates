@@ -1,0 +1,37 @@
+# Example caller: Go service CI + Docker image (drop in as .github/workflows/ci.yml).
+# Adjust lint/test/build commands to the repo.
+name: ci
+
+on:
+  push:
+    branches: [main, develop]
+    paths-ignore: ["**/*.md", "**/*.txt", "examples/**"]
+  pull_request:
+    paths-ignore: ["**/*.md", "**/*.txt", "examples/**"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    uses: containerpope/cicd-templates/.github/workflows/go-ci.yml@v1
+    with:
+      golangci-lint-version: v2.11.3
+      lint-args: --config=.golangci.yml --timeout=5m
+      test-command: make test-coverage
+      build-command: make build
+      fetch-depth: 0 # coverage tooling wants full history
+    permissions:
+      contents: read
+
+  image:
+    needs: ci
+    if: github.event_name != 'pull_request'
+    uses: containerpope/cicd-templates/.github/workflows/docker-publish.yml@v1
+    permissions:
+      contents: read
+      packages: write

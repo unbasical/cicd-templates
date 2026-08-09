@@ -1,0 +1,75 @@
+name: helm-ci
+
+# Reusable Helm chart CI: helm lint + template render checks.
+# Pass extra values files to add render passes; repo-specific e2e installs
+# (kind, chart-testing) stay in the calling repo.
+#
+# Caller example:
+#   jobs:
+#     helm:
+#       uses: containerpope/cicd-templates/.github/workflows/helm-ci.yml@v1
+#       with:
+#         chart-dir: deploy/helm/my-chart
+#         values-files: |
+#           deploy/helm/ci/ha-values.yaml
+#           deploy/helm/ci/minimal-values.yaml
+
+on:
+  workflow_call:
+    inputs:
+      chart-dir:
+        description: Path to the chart directory.
+        type: string
+        required: true
+      values-files:
+        description: >-
+          Newline-separated values files; each adds a helm template render
+          pass on top of the default-values render.
+        type: string
+        default: ""
+      runs-on:
+        description: Runner label.
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Job timeout.
+        type: number
+        default: 10
+
+permissions: {}
+
+jobs:
+  lint:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+
+      - name: Lint chart
+        env:
+          CHART_DIR: ${{ inputs.chart-dir }}
+        run: helm lint "$CHART_DIR"
+
+      - name: Render with default values
+        env:
+          CHART_DIR: ${{ inputs.chart-dir }}
+        run: helm template ci-render "$CHART_DIR" > /dev/null
+
+      - name: Render with extra values files
+        if: inputs.values-files != ''
+        env:
+          CHART_DIR: ${{ inputs.chart-dir }}
+          VALUES_FILES: ${{ inputs.values-files }}
+        run: |
+          while IFS= read -r values; do
+            [ -z "$values" ] && continue
+            echo "::group::render with $values"
+            helm template ci-render "$CHART_DIR" -f "$values" > /dev/null
+            echo "::endgroup::"
+          done <<< "$VALUES_FILES"

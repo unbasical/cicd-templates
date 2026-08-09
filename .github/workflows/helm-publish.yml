@@ -1,0 +1,125 @@
+name: helm-publish
+
+# Reusable Helm chart publish: packages the chart and pushes it as an OCI
+# artifact to ghcr.io/<owner>/charts. Idempotent — skips when a git tag
+# <tag-prefix><version> already exists, so "release" = bump Chart.yaml
+# version and merge to main. Optionally creates a GitHub release carrying
+# the chart tarball under that tag.
+#
+# Caller example:
+#   on:
+#     push:
+#       branches: [main]
+#       paths: [deploy/helm/my-chart/Chart.yaml]
+#   jobs:
+#     publish:
+#       uses: containerpope/cicd-templates/.github/workflows/helm-publish.yml@v1
+#       with:
+#         chart-dir: deploy/helm/my-chart
+#       permissions:
+#         contents: write
+#         packages: write
+
+on:
+  workflow_call:
+    inputs:
+      chart-dir:
+        description: Path to the chart directory.
+        type: string
+        required: true
+      oci-repo:
+        description: >-
+          OCI destination. Empty derives oci://ghcr.io/<owner>/charts
+          (lowercased).
+        type: string
+        default: ""
+      create-github-release:
+        description: Also create a GitHub release with the chart tarball.
+        type: boolean
+        default: true
+      tag-prefix:
+        description: Git tag prefix for the release/idempotency guard.
+        type: string
+        default: helm-
+      runs-on:
+        description: Runner label.
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Job timeout.
+        type: number
+        default: 10
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: write # create the release tag
+      packages: write # push the chart to GHCR
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+
+      - name: Resolve chart version
+        id: chart
+        env:
+          CHART_DIR: ${{ inputs.chart-dir }}
+          TAG_PREFIX: ${{ inputs.tag-prefix }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          name="$(yq '.name' "$CHART_DIR/Chart.yaml")"
+          version="$(yq '.version' "$CHART_DIR/Chart.yaml")"
+          tag="${TAG_PREFIX}${version}"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+            echo "Tag $tag already exists — skipping publish."
+            exists=true
+          else
+            exists=false
+          fi
+          {
+            echo "name=$name"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "exists=$exists"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Package chart
+        if: steps.chart.outputs.exists == 'false'
+        env:
+          CHART_DIR: ${{ inputs.chart-dir }}
+        run: helm package "$CHART_DIR" --destination dist/
+
+      - name: Create GitHub release
+        if: steps.chart.outputs.exists == 'false' && inputs.create-github-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NAME: ${{ steps.chart.outputs.name }}
+          VERSION: ${{ steps.chart.outputs.version }}
+          TAG: ${{ steps.chart.outputs.tag }}
+        run: |
+          owner="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          gh release create "$TAG" dist/*.tgz \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Helm chart $NAME $VERSION" \
+            --notes "Install with:
+          \`\`\`
+          helm install $NAME oci://ghcr.io/$owner/charts/$NAME --version $VERSION
+          \`\`\`"
+
+      - name: Push chart to GHCR
+        if: steps.chart.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OCI_REPO: ${{ inputs.oci-repo }}
+        run: |
+          echo "$GH_TOKEN" | helm registry login ghcr.io \
+            --username "$GITHUB_ACTOR" --password-stdin
+          # GHCR repository paths must be lowercase.
+          owner="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          helm push dist/*.tgz "${OCI_REPO:-oci://ghcr.io/$owner/charts}"

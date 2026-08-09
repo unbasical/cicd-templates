@@ -1,0 +1,22 @@
+# Example caller: Go release on tag push via GoReleaser
+# (drop in as .github/workflows/release.yml). Shown with all extras enabled
+# (cosign signing + syft SBOM + images to GHCR).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  release:
+    uses: containerpope/cicd-templates/.github/workflows/go-release.yml@v1
+    with:
+      install-cosign: true
+      install-syft: true
+      ghcr-login: true
+    permissions:
+      contents: write
+      packages: write
+      id-token: write

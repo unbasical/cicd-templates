@@ -1,0 +1,19 @@
+name: self-check
+
+# CI for this repo: runs the zizmor template against the templates
+# themselves, which both audits them and proves the reusable workflow
+# resolves.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  zizmor:
+    uses: ./.github/workflows/zizmor.yml
+    permissions:
+      contents: read
+      actions: read

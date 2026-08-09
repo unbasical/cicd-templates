@@ -1,0 +1,43 @@
+# Example caller: Node monorepo CI + Docker image (drop in as .github/workflows/ci.yml).
+# Adjust versions and commands to the repo; a second image is optional.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    uses: containerpope/cicd-templates/.github/workflows/node-ci.yml@v1
+    with:
+      node-version: "24"
+      pnpm-version: "11.12.0"
+      setup-command: pnpm exec vp build # generates routeTree.gen.ts
+      check-command: pnpm exec vp check
+      test-command: pnpm exec vp test
+    permissions:
+      contents: read
+
+  image:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - { name: server, dockerfile: Dockerfile }
+          - { name: web, dockerfile: Dockerfile.web }
+    uses: containerpope/cicd-templates/.github/workflows/docker-publish.yml@v1
+    with:
+      image-suffix: -${{ matrix.name }}
+      dockerfile: ${{ matrix.dockerfile }}
+      cache-scope: ${{ matrix.name }}
+    permissions:
+      contents: read
+      packages: write
