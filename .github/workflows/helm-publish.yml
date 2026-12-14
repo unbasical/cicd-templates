@@ -1,24 +1,8 @@
 name: helm-publish
 
-# Reusable Helm chart publish: packages the chart and pushes it as an OCI
-# artifact to ghcr.io/<owner>/charts. Idempotent — skips when a git tag
-# <tag-prefix><version> already exists, so "release" = bump Chart.yaml
-# version and merge to main. Optionally creates a GitHub release carrying
-# the chart tarball under that tag.
-#
-# Caller example:
-#   on:
-#     push:
-#       branches: [main]
-#       paths: [deploy/helm/my-chart/Chart.yaml]
-#   jobs:
-#     publish:
-#       uses: unbasical/cicd-templates/.github/workflows/helm-publish.yml@v1
-#       with:
-#         chart-dir: deploy/helm/my-chart
-#       permissions:
-#         contents: write
-#         packages: write
+# Publish a reviewed chart to OCI. For a GitHub release, a maintainer must
+# first push <tag-prefix><Chart.yaml version> at the commit being published.
+# See examples/helm-chart.yml for the caller and pinning instructions.
 
 on:
   workflow_call:
@@ -34,11 +18,11 @@ on:
         type: string
         default: ""
       create-github-release:
-        description: Also create a GitHub release with the chart tarball.
+        description: Publish a release asset on a pre-existing, matching Git tag.
         type: boolean
         default: true
       tag-prefix:
-        description: Git tag prefix for the release/idempotency guard.
+        description: Prefix before the chart version in the expected Git tag.
         type: string
         default: helm-
       runs-on:
@@ -54,72 +38,174 @@ permissions: {}
 
 jobs:
   publish:
+    if: >-
+      (github.event_name == 'push' && !github.event.deleted &&
+        (github.ref_type == 'tag' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    concurrency:
+      group: helm-publish-${{ inputs.chart-dir }}
+      cancel-in-progress: false
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
-      contents: write # create the release tag
+      contents: write # publish the release and its asset
       packages: write # push the chart to GHCR
+    env:
+      CHART_DIR: ${{ inputs.chart-dir }}
+      CREATE_RELEASE: ${{ inputs.create-github-release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0 # fetch the default branch and tags independently of the event ref
+
+      - name: Verify source and chart tag
+        id: chart
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TAG_PREFIX: ${{ inputs.tag-prefix }}
+        run: |
+          set -euo pipefail
+          # Actions expression comparisons ignore case. Check the full ref exactly.
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/tags/*|push:refs/heads/"$DEFAULT_BRANCH"|workflow_dispatch:refs/heads/"$DEFAULT_BRANCH") ;;
+            *) echo "::error::Expected a tag push or the default branch."; exit 1 ;;
+          esac
+          tip=$(git show-ref --verify --hash "refs/remotes/origin/$DEFAULT_BRANCH")
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]] ||
+             ! git merge-base --is-ancestor HEAD "$tip"; then
+            echo "::error::The event commit must be in the default branch history."
+            exit 1
+          fi
+
+          name=$(yq -er '.name' "$CHART_DIR/Chart.yaml")
+          version=$(yq -er '.version' "$CHART_DIR/Chart.yaml")
+          tag="$TAG_PREFIX$version"
+          if [[ ! "$name" =~ ^[a-z0-9]+([._-]+[a-z0-9]+)*$ ||
+                ! "$version" =~ ^v?[0-9]+(\.[0-9]+){0,2}([-+][0-9A-Za-z.+-]+)?$ || "$tag" == -* ]]; then
+            echo "::error::Invalid chart name, version or tag prefix."
+            exit 1
+          fi
+          git check-ref-format "refs/tags/$tag"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF" != "refs/tags/$tag" ]]; then
+            echo "::error::The pushed tag must match the chart prefix and version."
+            exit 1
+          fi
+          if [[ "$CREATE_RELEASE" == true || "$GITHUB_REF" == refs/tags/* ]]; then
+            if ! object=$(git show-ref --verify --hash "refs/tags/$tag") ||
+               [[ "$(git rev-parse --verify "$object^{commit}")" != "$GITHUB_SHA" ]]; then
+              echo "::error::A maintainer must first tag this exact commit with $tag."
+              exit 1
+            fi
+          fi
+          printf 'name=%s\nversion=%s\ntag=%s\n' "$name" "$version" "$tag" >> "$GITHUB_OUTPUT"
 
       - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
 
-      - name: Resolve chart version
-        id: chart
-        env:
-          CHART_DIR: ${{ inputs.chart-dir }}
-          TAG_PREFIX: ${{ inputs.tag-prefix }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          name="$(yq '.name' "$CHART_DIR/Chart.yaml")"
-          version="$(yq '.version' "$CHART_DIR/Chart.yaml")"
-          tag="${TAG_PREFIX}${version}"
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
-            echo "Tag $tag already exists — skipping publish."
-            exists=true
-          else
-            exists=false
-          fi
-          {
-            echo "name=$name"
-            echo "version=$version"
-            echo "tag=$tag"
-            echo "exists=$exists"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Package chart
-        if: steps.chart.outputs.exists == 'false'
-        env:
-          CHART_DIR: ${{ inputs.chart-dir }}
-        run: helm package "$CHART_DIR" --destination dist/
-
-      - name: Create GitHub release
-        if: steps.chart.outputs.exists == 'false' && inputs.create-github-release
+      - name: Publish missing artifacts
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NAME: ${{ steps.chart.outputs.name }}
           VERSION: ${{ steps.chart.outputs.version }}
           TAG: ${{ steps.chart.outputs.tag }}
-        run: |
-          owner="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-          gh release create "$TAG" dist/*.tgz \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Helm chart $NAME $VERSION" \
-            --notes "Install with:
-          \`\`\`
-          helm install $NAME oci://ghcr.io/$owner/charts/$NAME --version $VERSION
-          \`\`\`"
-
-      - name: Push chart to GHCR
-        if: steps.chart.outputs.exists == 'false'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OCI_REPO: ${{ inputs.oci-repo }}
         run: |
-          echo "$GH_TOKEN" | helm registry login ghcr.io \
-            --username "$GITHUB_ACTOR" --password-stdin
-          # GHCR repository paths must be lowercase.
-          owner="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-          helm push dist/*.tgz "${OCI_REPO:-oci://ghcr.io/$owner/charts}"
+          set -euo pipefail
+          repo=${OCI_REPO:-oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts}
+          repo=${repo%/}
+          [[ "$repo" == oci://* ]]
+          asset="$NAME-$VERSION.tgz"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          mkdir "$work/existing" "$work/docker"
+          export DOCKER_CONFIG="$work/docker"
+          export HELM_REGISTRY_CONFIG="$work/registry.json"
+
+          # A checkout can go stale. Ask the origin for the exact tag and its
+          # peeled target immediately before each write. Never persist credentials.
+          verify_remote_tag() {
+            if [[ "$CREATE_RELEASE" == false && "$GITHUB_REF" == refs/heads/* ]]; then
+              return
+            fi
+            local ref="refs/tags/$TAG" target
+            target=$(git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+              ls-remote --tags --exit-code origin "$ref" "$ref^{}" |
+              awk -v ref="$ref" '
+                $2 == ref { object = $1 }
+                $2 == ref "^{}" { peeled = $1 }
+                END { if (!object) exit 1; print peeled ? peeled : object }')
+            if [[ "$target" != "$GITHUB_SHA" ]]; then
+              echo "::error::Remote tag no longer points to the verified commit."
+              exit 1
+            fi
+          }
+
+          # Include drafts and propagate lookup failures. Never publish someone else's draft.
+          release=disabled
+          if [[ "$CREATE_RELEASE" == true ]]; then
+            release=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq -er --arg tag "$TAG" --arg asset "$asset" '
+                [ .[][] | select(.tag_name == $tag) ] |
+                if length == 0 then "missing"
+                elif length != 1 or .[0].draft then error("Check existing draft or duplicate releases")
+                elif any(.[0].assets[]; .name == $asset and .state == "uploaded") then "complete"
+                elif any(.[0].assets[]; .name == $asset) then error("Check incomplete asset upload")
+                else "missing-asset" end')
+          fi
+
+          helm package "$CHART_DIR" --destination "$work"
+          test -f "$work/$asset"
+          if [[ "$repo" == oci://ghcr.io/* ]]; then
+            printf '%s\n' "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          fi
+          # Only a missing manifest for this exact reference permits a push.
+          # Helm maps SemVer build metadata '+' to '_' in OCI tags.
+          ref="${repo#oci://}/$NAME:${VERSION//+/_}"
+          if helm pull "$repo/$NAME" --version "$VERSION" --destination "$work/existing" 2>"$work/pull.log"; then
+            echo "OCI chart $ref already exists."
+            if [[ "$release" == disabled || "$release" == complete ]]; then
+              exit 0
+            fi
+            push=false
+          elif [[ "$(<"$work/pull.log")" == "Error: failed to perform \"FetchReference\" on source: $ref: not found" ]]; then
+            push=true
+          else
+            cat "$work/pull.log" >&2
+            exit 1
+          fi
+
+          if [[ "$push" == true && "$release" == complete ]]; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$work/existing"
+          fi
+          if [[ "$push" == false || "$release" == complete ]]; then
+            # A partial retry must agree with the published chart, ignoring tar timestamps.
+            python3 -I - "$work/$asset" "$work/existing/$asset" <<'PY'
+          import hashlib, sys, tarfile
+
+          def contents(path):
+              with tarfile.open(path, 'r:gz') as archive:
+                  return sorted((entry.name, hashlib.sha256(archive.extractfile(entry).read()).digest())
+                                for entry in archive if entry.isfile())
+
+          if contents(sys.argv[1]) != contents(sys.argv[2]):
+              sys.exit("Existing artifact differs from the verified chart")
+          PY
+          fi
+
+          if [[ "$push" == true ]]; then
+            verify_remote_tag
+            helm push "$work/$asset" "$repo"
+          fi
+          if [[ "$release" == missing ]]; then
+            verify_remote_tag
+            gh release create "$TAG" "$work/$asset" --verify-tag \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Helm chart $NAME $VERSION" \
+              --notes "Install with: \`helm install $NAME $repo/$NAME --version $VERSION\`"
+          elif [[ "$release" == missing-asset ]]; then
+            verify_remote_tag
+            gh release upload "$TAG" "$work/$asset" --repo "$GITHUB_REPOSITORY"
+          fi
