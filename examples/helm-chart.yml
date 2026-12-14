@@ -1,12 +1,11 @@
-# Example caller: Helm chart lint on PRs + version-guarded publish on main
-# (drop in as .github/workflows/helm.yml). Releasing a chart = bump
-# `version` in Chart.yaml and merge to main.
+# Save as .github/workflows/helm.yml. Replace both FULL_COMMIT_SHA placeholders
+# with a reviewed commit of cicd-templates that includes verified Helm publishing.
+# After merging the chart change, a maintainer pushes helm-<version> on that commit.
 name: helm
 
 on:
   push:
-    branches: [main]
-    paths: [deploy/helm/**]
+    tags: ['helm-*']
   pull_request:
     paths: [deploy/helm/**]
   workflow_dispatch:
@@ -15,7 +14,7 @@ permissions: {}
 
 jobs:
   lint:
-    uses: unbasical/cicd-templates/.github/workflows/helm-ci.yml@v1
+    uses: unbasical/cicd-templates/.github/workflows/helm-ci.yml@FULL_COMMIT_SHA
     with:
       chart-dir: deploy/helm/my-chart
     permissions:
@@ -23,8 +22,10 @@ jobs:
 
   publish:
     needs: lint
-    if: github.event_name != 'pull_request'
-    uses: unbasical/cicd-templates/.github/workflows/helm-publish.yml@v1
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    uses: unbasical/cicd-templates/.github/workflows/helm-publish.yml@FULL_COMMIT_SHA
     with:
       chart-dir: deploy/helm/my-chart
     permissions:
