@@ -23,6 +23,7 @@ Every template is [zizmor](https://docs.zizmor.sh)-clean by construction:
 | [`helm-ci.yml`](.github/workflows/helm-ci.yml) | `helm lint` + template render passes |
 | [`helm-publish.yml`](.github/workflows/helm-publish.yml) | Publish a chart to OCI with an optional GitHub release on an existing tag |
 | [`security-scan.yml`](.github/workflows/security-scan.yml) | syft SBOM → grype CVE scan → grant license check; source tree or image |
+| [`pr-evidence.yml`](.github/workflows/pr-evidence.yml) | Fail a PR that changes UI without a screenshot or a `No visible change: <why>` line |
 | [`zizmor.yml`](.github/workflows/zizmor.yml) | Workflow security audit — add to every repo |
 
 Callers reference them as:
@@ -88,6 +89,7 @@ binary; bump `grant-version` and `grant-checksum` together.
   them here so only this repo needs the update PRs.
 - **Self-check:** `self-check.yml` runs the zizmor template against the
   templates themselves on every push/PR.
+  It also runs the tests of `pr-evidence.yml`.
 - Local audit: `uvx zizmor .github/workflows/`
 - Run `bash tests/helm-publish.sh` with Bash 4+, Git, Helm, jq, Mike Farah's
   yq v4 and Python 3 to test Helm publishing offline.

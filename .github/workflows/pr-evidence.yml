@@ -1,0 +1,118 @@
+name: pr-evidence
+
+# Fails a pull request that changes UI files when its description has neither
+# a screenshot or video that loads, nor a line "No visible change: <why>".
+# Runs no code from the pull request and needs only read access.
+#
+# Caller example (the event types matter, or an edited description is not
+# checked again):
+#   on:
+#     pull_request:
+#       types: [opened, reopened, synchronize, edited]
+#   permissions: {}
+#   jobs:
+#     pr-evidence:
+#       uses: unbasical/cicd-templates/.github/workflows/pr-evidence.yml@FULL_COMMIT_SHA
+#       permissions:
+#         contents: read
+#         pull-requests: read
+
+on:
+  workflow_call:
+    inputs:
+      ui-files:
+        description: Regular expression for paths that render UI.
+        type: string
+        default: '\.(tsx|jsx|vue|svelte|astro|css|scss|html|swift)$'
+      ignore-files:
+        description: Regular expression for paths that never count as UI.
+        type: string
+        default: '(^|/)(__tests__|tests?|e2e|emails?|dist|vendor)/|\.(test|spec|stories)\.|\.gen\.'
+      min-lines:
+        description: Changed UI lines below which the check passes.
+        type: number
+        default: 10
+      ignore-authors:
+        description: Logins whose pull requests always pass, separated by spaces.
+        type: string
+        default: 'renovate[bot] dependabot[bot]'
+
+permissions: {}
+
+jobs:
+  pr-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Look for a capture
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
+          UI_FILES: ${{ inputs.ui-files }}
+          IGNORE_FILES: ${{ inputs.ignore-files }}
+          MIN_LINES: ${{ inputs.min-lines }}
+          IGNORE_AUTHORS: ${{ inputs.ignore-authors }}
+        run: |
+          import json, os, re, sys, urllib.error, urllib.parse, urllib.request
+
+          env, repo = os.environ, os.environ["GITHUB_REPOSITORY"]
+
+          def api(path):
+              request = urllib.request.Request(f"{env['GITHUB_API_URL']}/repos/{repo}/{path}", headers={
+                  "Authorization": "Bearer " + env["GH_TOKEN"], "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  return json.load(response)
+
+          def loads(url):
+              match = re.match(r"https://github\.com/([\w.-]+/[\w.-]+)/(?:blob|raw)/([^?#]+)", url)
+              if not match or match[1].lower() != repo.lower():
+                  return True  # An upload or another repository. This token cannot check it.
+              parts = match[2].split("/")
+              # A branch name may contain slashes, so try every split. A commit needs one.
+              splits = [1] if re.fullmatch(r"[0-9a-f]{40}", parts[0]) else range(1, len(parts))
+              for i in splits:
+                  path, ref = "/".join(parts[i:]), urllib.parse.quote(urllib.parse.unquote("/".join(parts[:i])), safe="")
+                  try:
+                      api(f"contents/{path}?ref={ref}")
+                      return True
+                  except urllib.error.HTTPError as error:
+                      if error.code != 404:
+                          raise
+              return False
+
+          def fail(title, text):
+              print(f"::error title={title}::{text}")
+              sys.exit(1)
+
+          pull = api("pulls/" + env["PULL"])
+          if pull["user"]["login"] in env["IGNORE_AUTHORS"].split():
+              sys.exit(print("Skipped for", pull["user"]["login"]))
+
+          lines, page = 0, 1
+          while files := api(f"pulls/{env['PULL']}/files?per_page=100&page={page}"):
+              lines += sum(f["changes"] for f in files if re.search(env["UI_FILES"], f["filename"], re.I)
+                           and not re.search(env["IGNORE_FILES"], f["filename"], re.I))
+              page += 1
+          if lines < float(env["MIN_LINES"]):
+              sys.exit(print(f"{lines} changed UI lines, nothing to show"))
+
+          # Text in comments and code blocks is not evidence.
+          body = re.sub(r"<!--.*?-->|^```.*?^```", "", pull["body"] or "", flags=re.S | re.M)
+          links = [a or b or c or d for a, b, c, d in re.findall(
+              r"!\[[^\]]*\]\((https://[^)\s]+)\)|<(?:img|video)[^>]+src=\"(https://[^\"]+)\""
+              r"|\]\((https://[^)\s]+\.(?:mp4|mov|webm)(?:\?[^)\s]*)?)\)"
+              r"|(https://github\.com/user-attachments/assets/[\w-]+)", body, re.I)]
+          broken = [url for url in links if not loads(url)]
+          if broken:
+              fail("A capture does not load", "Not found: " + " ".join(broken) +
+                   ". Was its branch deleted? Upload it again and update the description.")
+          if links:
+              sys.exit(print(f"{lines} changed UI lines, {len(links)} capture(s)"))
+          if re.search(r"no visible change: *\S", body, re.I):
+              sys.exit(print(f"{lines} changed UI lines, explained as not visible"))
+          fail("No screenshot", f"This pull request changes {lines} lines in UI files. Add a screenshot or video "
+               "to the description, or the line: No visible change: <why>")
