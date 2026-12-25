@@ -1,0 +1,20 @@
+# Example caller: ask for a screenshot when a pull request changes UI. Add it
+# as .github/workflows/pr-evidence.yml. To block merges, make the check required.
+name: pr-evidence
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+concurrency:
+  group: pr-evidence-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-evidence:
+    uses: unbasical/cicd-templates/.github/workflows/pr-evidence.yml@FULL_COMMIT_SHA
+    permissions:
+      contents: read
+      pull-requests: read
